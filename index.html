@@ -181,9 +181,6 @@ details.legend summary{cursor:pointer;color:var(--accent);margin:6px 0}
   </div>
   <p class="note" id="foot">
     แอปนี้อ่านอย่างเดียว ไม่ส่งออเดอร์ · ข้อมูลจาก Twelve Data + gold-api.com (ราคาอาจต่างจากโบรกเล็กน้อย) ·
-    ระบบ: Bias จาก H1 (H4 ต้องไม่สวนชัด) → M5 ทะลุ swing ด้วยแท่งตัวเต็ม (BOS/CHoCH) → OB (แท่งสวนทางแท่งสุดท้าย) + FVG เหนือ/ใต้ OB + Fibo 61.8–78.6% ทับกล่อง OB →
-    ตั้ง Limit · SL คงที่ $3 · TP1 = Fibo 0% (ปิด 50% + บังทุน) · TP2 = Fibo −0.27 หรือ EQH/EQL ถัดไป ·
-    ข้ามเฉพาะ: ไม่มี FVG · Fibo ไม่ทับ OB · ไม่ตรง Bias · ข่าวแดง 30 นาทีก่อน–15 นาทีหลัง · เวลา 00:00–02:00 และ 04:00–06:00 (ไทย)
   </p>
 </main>
 <nav id="tabs">
@@ -805,15 +802,8 @@ function render() {
   const act = activeSetups().sort((a, b) => (b.side === S.allow) - (a.side === S.allow));
   const ended = ['buy', 'sell'].flatMap(sd => S.smc[sd].filter(s => s.st !== 'wait')).sort((a, b) => b.endI - a.endI).slice(0, 6);
   const nb = S.bars.M5.length - 2;
+  // กล่องกฎระบบ SMC M5 เอาออกจากหน้าจอ 2026-12-11 (ตามที่ผู้ใช้ขอ · กฎอยู่ใน README.md)
   $('system').innerHTML =
-    cblk('rules', '', '', '📖 <b>กฎระบบ SMC M5</b>',
-      `<div class="checks">1) Bias: H1 ขาขึ้น → หาเฉพาะ Buy · H1 ขาลง → หาเฉพาะ Sell · H4 ต้องไม่เป็นขาตรงข้ามชัด</div>
-       <div class="checks">2) M5 ปิดทะลุ swing ล่าสุดด้วยแท่งตัวเต็ม (เนื้อ ≥ ${C.DISP_BODY * 100}% · ยาว ≥ ${C.DISP_ATR}×ATR) = BOS/CHoCH →
-         OB = แท่งสวนทางแท่งสุดท้ายก่อนพุ่ง · FVG เหนือ/ใต้ OB · Fibo จากไส้ต่ำสุด→สูงสุดของคลื่น · POI = Fibo ${C.FIB_A * 100}–${+(C.FIB_B * 100).toFixed(1)}% ทับกล่อง OB</div>
-       <div class="checks">3) Limit ที่ขอบ OB (หรือ 61.8% ถ้า FVG คลุม) · SL คงที่ $${C.SL_USD} จาก Entry · TP1 = Fibo 0% ปิด 50% + บังทุน · TP2 = Fibo −0.27 หรือ EQH/EQL ถัดไป (M5/H1) · ถือไม่เกิน 24 ชม.</div>
-       <div class="checks">ข้ามเฉพาะ: ไม่มี FVG · Fibo ไม่ทับ OB · ไม่ตรง Bias · ข่าวแดง USD 30 นาทีก่อน–15 นาทีหลัง · <b>เวลา 00:00–02:00 และ 04:00–06:00</b> (ไม่ใช้ตัวกรอง EQ / V / mitigated / SL / R:R / โซนใหญ่ แล้ว)</div>
-       <div class="checks" style="color:var(--side)">Backtest M5 2025-06→2026-10 (backtest/smc_backtest.js m5-sl3-skip0002-0406): 406 ไม้ (~27/เดือน) · win 30% · PF 1.50 · +$939 / DD $125 ที่ 0.02 lot · Buy 1.34 · Sell 1.70 (ไม่งดเวลา: 452 ไม้ PF 1.32) —
-         กำไรพึ่งไม้ใหญ่ไม่กี่ไม้ (ตัด 10 ไม้ดีสุด PF 1.02) · SL $3 และช่วงงดเวลามาจากการลองหลายแบบ → สมมติฐาน ใช้ lot ต่ำจนกว่า forward test เกิน 30 ไม้ · กฎเดียวกันบน M15 2022–26 PF 0.95</div>`) +
     (X.ON ? xCard() : '') +
     (act.length ? act.map(setupCard).join('') : `<div class="empty">ยังไม่มี setup ที่รอราคา — รอ M5 ทำ BOS ด้วยแท่งตัวเต็ม</div>`) +
     (ended.length ? cblk('hist', '', '', '🕘 <b>setup ล่าสุดที่จบแล้ว</b> <span class="sum">(คิดจากแท่งย้อนหลังด้วย Bias ปัจจุบัน)</span>',
