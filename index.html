@@ -211,7 +211,7 @@ const CFG = {
     SL_USD: 3,               // SL คงที่ Entry ± $3 (2026-11-24, backtest/summary-article-2026-11-24.md · เดิม OB ± $2)
     SL_BUF: 2.0,             // (ไม่ใช้แล้ว) SL พ้นกล่อง OB $2.0
     // เงื่อนไขที่ใช้ตัดสินตั้ง Limit (2026-11-24) · ตัวอื่นยังคำนวณไว้ (allBlocks) แต่ไม่ใช้: risk rr eq v mit obst sess
-    FILTERS: ['bias', 'h4', 'fvg', 'poi', 'news', 'sess', 'imb', 'tap'],   // + sess (งด 00–02 / 04–06) 2026-11-25 · + imb / tap (Imbalance) 2026-12-12
+    FILTERS: ['bias', 'h4', 'fvg', 'poi', 'news', 'sess', 'imb'],   // + sess (งด 00–02 / 04–06) 2026-11-25 · + imb (Imbalance A) 2026-12-12 · tap (B) เอาออกวันเดียวกัน หลังช่วงทดสอบ ต.ค.–ธ.ค. แย่ลง
     MIN_FVG_LEG: 2,          // imb: คลื่นที่ทำ BOS (Low→High) ต้องทิ้ง FVG ทางฝั่งไม้ ≥ 2 ช่อง · tap: FVG ต้องยังไม่ถูกแตะก่อนถึงจุดเข้า (2026-12-12)
     MAX_RISK: 5,             // ระยะ Entry→SL เกิน $5 → ข้าม
     MIN_RR: 1.5,             // R:R ถึง TP1 ต่ำกว่า 1.5 → ข้าม
@@ -232,8 +232,8 @@ const CFG = {
   // 🧪 โหมดทดลอง (2026-11-19, backtest/summary-m5-entry-sltp-2026-11-19.md): Sell ที่โครงสร้าง (FVG + Fibo ทับ OB) และ Bias ผ่าน
   // ไม่ใช้ตัวกรองอื่น · Limit จุดเดียวกับระบบหลัก · SL คงที่ $3 · TP1 Fibo 0 ปิด 50% + บังทุน · TP2 เดิม · lot คงที่ (ไม่ใช้บันได)
   // Kelly Criterion f* = W − (1 − W) / R (2026-11-24) · W = win rate · R = กำไรเฉลี่ย ÷ ขาดทุนเฉลี่ย (หน่วย R)
-  // ค่า backtest จากโค้ดแอป M5 2025-06→2026-10 (backtest/smc_backtest.js m5-imb-tap, 2026-12-12 · เดิม m5-sl3-skip0002-0406 n 406 W 0.296 R 3.57) · ใช้ค่า forward test แทนเมื่อปิดครบ MIN_FT ไม้
-  KELLY: { BT: { all: { n: 132, W: 0.295, R: 5.41 }, buy: { n: 72, W: 0.347, R: 4.24 }, sell: { n: 60, W: 0.233, R: 7.51 } },
+  // ค่า backtest จากโค้ดแอป M5 2025-06→2026-10 (backtest/smc_backtest.js m5-imb, 2026-12-12 · เดิม m5-sl3-skip0002-0406 n 406 W 0.296 R 3.57) · ใช้ค่า forward test แทนเมื่อปิดครบ MIN_FT ไม้
+  KELLY: { BT: { all: { n: 216, W: 0.282, R: 4.74 }, buy: { n: 128, W: 0.32, R: 3.91 }, sell: { n: 88, W: 0.227, R: 6.43 } },
            MIN_FT: 30, FRACS: [0.25, 0.5, 1], LOT_STEP: 0.02, MIN_LOT: 0.02, BAL_DEFAULT: 1000 },
   SHOW_LADDER_KELLY: false,   // กล่อง 📶 บันได B + 🎯 Kelly ซ่อน 2026-12-12 (ผู้ใช้ขอ) · บันได B ยังใช้เลือก lot ในแจ้งเตือน/บันทึกไม้ · true = แสดงกลับ
   EXP: { ON: false, SIDE: 'sell', SL_USD: 3, LOT: 0.02, NEED: ['fvg', 'poi', 'bias', 'h4'], TAG: 'x3', NAME: '🧪 ทดลอง Sell SL $3' },
