@@ -243,6 +243,7 @@ const CFG = {
   // lot ความเสี่ยงคงที่ (2026-12-12): lot = RISK_USD ÷ (ระยะ SL × 100) ปัดลงทีละ LOT_STEP · ต่ำกว่า MIN_LOT (SL กว้างเกิน RISK_USD ÷ 2) → ข้าม
   TB: { ON: true, SEC: 300, DISP_BODY: 0.6, DISP_ATR: 1.0, M15_N: 40, MAX_RETRACE: 0.382, KNIFE_ATR: 1.5,
         SL_ATR15: 1, TP1_R: 1, TP2_R: 4, PARTIAL: 0.5, MAX_HOLD_BARS: 288, GAP_MIN: 120, DAY_STOP: 2, WINDOW_MIN: 30, RISK_USD: 20, LOT_STEP: 0.02, MIN_LOT: 0.02,
+        D1_FILTER: true,          // D1 EMA20/50 ต้องตรงฝั่งไม้ (2026-12-12 ผ่านช่วงทดสอบ ต.ค.–ธ.ค. ที่ไม่เคยเห็น)
         READY_ALERT: true, READY_REPEAT_MIN: 60,   // แจ้งล่วงหน้าเมื่อตัวกรองครบ (รอ M5 BOS) · ฝั่งเดิมไม่แจ้งซ้ำภายใน 60 นาที
         NAME: '📡 Trend-BOS' },
 };
@@ -544,9 +545,9 @@ function tbAgg(b, sec) {
     if (a && a.t === t) { a.h = Math.max(a.h, x.h); a.l = Math.min(a.l, x.l); a.c = x.c; } else out.push({ t, o: x.o, h: x.h, l: x.l, c: x.c }); }
   return out;
 }
-function tbCtx(m5, h1, h4) {
+function tbCtx(m5, h1, h4, d1) {
   const mk = (b, per) => { const c = b.map(x => x.c); return { b, per, e20: ema(c, 20), e50: ema(c, 50), atr: atr(b) }; };
-  return { H1: mk(h1, 3600), H4: mk(h4, 14400), M15: mk(tbAgg(m5, 900), 900), A5: atr(m5) };
+  return { H1: mk(h1, 3600), H4: mk(h4, 14400), D1: d1 && d1.length ? mk(d1, 86400) : null, M15: mk(tbAgg(m5, 900), 900), A5: atr(m5) };
 }
 const tbLast = (d, ts) => { let a = 0, z = d.b.length - 1, r = -1; while (a <= z) { const m = (a + z) >> 1; if (d.b[m].t + d.per <= ts) { r = m; a = m + 1; } else z = m - 1; } return r; };
 // ตัวกรอง ณ เวลา ts ที่ราคา px ฝั่ง sg → { h4, h1, knife (เท่าของ ATR H4, ลบ = สวนทาง), ret (สัดส่วนที่ย่อจากคลื่น M15), atr15, ok }
@@ -554,12 +555,13 @@ function tbCheck(X, ts, px, sg) {
   const C = CFG.TB, a = tbLast(X.H4, ts), b = tbLast(X.H1, ts), q = tbLast(X.M15, ts);
   if (a < 50 || b < 50 || q < C.M15_N + 14) return null;
   const h4 = (X.H4.e20[a] > X.H4.e50[a]) === (sg > 0), h1 = (X.H1.e20[b] > X.H1.e50[b]) === (sg > 0);
+  const di = X.D1 ? tbLast(X.D1, ts) : -1, d1 = !C.D1_FILTER || (di >= 50 && (X.D1.e20[di] > X.D1.e50[di]) === (sg > 0));
   const knife = sg * (px - X.H4.e20[a]) / X.H4.atr[a], w = X.M15.b.slice(q - C.M15_N + 1, q + 1);
   let k = 0, top, bot;
   if (sg > 0) { w.forEach((x, i) => { if (x.h > w[k].h) k = i; }); top = w[k].h; bot = Math.min(...w.slice(0, k + 1).map(x => x.l)); }
   else { w.forEach((x, i) => { if (x.l < w[k].l) k = i; }); bot = w[k].l; top = Math.max(...w.slice(0, k + 1).map(x => x.h)); }
   const ret = top > bot ? (sg > 0 ? top - px : px - bot) / (top - bot) : 9;
-  return { h4, h1, knife, ret, top, bot, atr15: X.M15.atr[q], ok: h4 && h1 && knife >= -C.KNIFE_ATR && ret < C.MAX_RETRACE };
+  return { h4, h1, d1, knife, ret, top, bot, atr15: X.M15.atr[q], ok: h4 && h1 && d1 && knife >= -C.KNIFE_ATR && ret < C.MAX_RETRACE };
 }
 // ผลไม้ (เข้าตลาดตอนแท่ง BOS ปิด → เริ่มตรวจที่แท่ง ei): SL ก่อนถ้าชนทั้งคู่ · TP1 ปิด PARTIAL + SL = จุดเข้า · TP2 · ครบ MAX_HOLD_BARS ปิดที่ราคา
 function tbOutcome(b, ei, tr) {
@@ -587,7 +589,7 @@ const tbLot = R => R > 0 ? +(Math.floor(CFG.TB.RISK_USD / (R * 100) / CFG.TB.LOT
 // สแกนแท่ง M5 ที่ปิดแล้ว → BOS ทุกครั้ง (ผ่าน/ไม่ผ่านตัวกรอง) · st: taken / gap (ฝั่งเดียวกันไม่ถึง 2 ชม.) / stop (แพ้ครบวันนี้) / risk (SL กว้างจน lot < MIN_LOT) / filter
 const tbDay = t => Math.floor((t + CFG.TZ) / 86400);
 function tbScan(m5, h1, h4, opt = {}) {
-  const C = CFG.TB, X = opt.X || tbCtx(m5, h1, h4), A = X.A5, out = [], taken = [], lastT = {};
+  const C = CFG.TB, X = opt.X || tbCtx(m5, h1, h4, opt.d1), A = X.A5, out = [], taken = [], lastT = {};
   let sh = null, sl = null, ush = null, usl = null;
   for (let j = 2; j < m5.length; j++) {
     const p = m5[j - 1], x = m5[j];
@@ -652,7 +654,7 @@ function analyze(S) {
   }
   // 📡 Trend-BOS: สแกน 600 แท่ง M5 ล่าสุด (พอสำหรับกติกาเว้น 2 ชม. / หยุดหลังแพ้ 2 ไม้ในวัน) · ตัวกรองตอนนี้ ณ ราคาปัจจุบัน
   if (CFG.TB.ON) {
-    S.tbX = tbCtx(b, S.bars.H1, S.bars.H4);
+    S.tbX = tbCtx(b, S.bars.H1, S.bars.H4, S.bars.D1);
     S.tb = tbScan(b, S.bars.H1, S.bars.H4, { from: Math.max(0, b.length - 600), X: S.tbX });
     const ts = b[b.length - 1].t + CFG.TB.SEC, px = S.price != null ? S.price : m[m.length - 1].c;
     S.tbNow = { buy: tbCheck(S.tbX, ts, px, 1), sell: tbCheck(S.tbX, ts, px, -1) };
@@ -923,10 +925,10 @@ function renderTB() {
   const C = CFG.TB, now = Math.floor(Date.now() / 1000), act = tbActive();
   const pct = v => v > 5 ? '—' : v > 1 ? (100 * v).toFixed(0) + '% (หลุดจุดเริ่มคลื่น)' : v < 0 ? '0% (ทำจุดใหม่)' : (100 * v).toFixed(0) + '%';
   const ck = (ok, t) => `<span class="${ok ? 'ok' : 'no'}">${ok ? '✅' : '❌'} ${t}</span>`;
-  const why = c => [!c.h4 && 'H4 สวน', !c.h1 && 'H1 สวน', c.knife < -C.KNIFE_ATR && `รับมีด ${c.knife.toFixed(1)}×ATR`, c.ret >= C.MAX_RETRACE && `ย่อ ${pct(c.ret)}`].filter(Boolean).join(' · ');
+  const why = c => [!c.d1 && 'D1 สวน', !c.h4 && 'H4 สวน', !c.h1 && 'H1 สวน', c.knife < -C.KNIFE_ATR && `รับมีด ${c.knife.toFixed(1)}×ATR`, c.ret >= C.MAX_RETRACE && `ย่อ ${pct(c.ret)}`].filter(Boolean).join(' · ');
   const sideBox = sd => { const c = S.tbNow && S.tbNow[sd], sg = sd === 'buy' ? 1 : -1; if (!c) return '';
     return `<div class="checks" style="margin-top:6px"><b class="${sg > 0 ? 'up' : 'down'}">${sg > 0 ? '🟢 Buy' : '🔴 Sell'}</b> ${c.ok ? '<b class="up">พร้อม — รอ M5 BOS</b>' : '<span class="note">ยังไม่พร้อม</span>'}</div>
-      <div class="ck">${ck(c.h4, `H4 EMA20 ${sg > 0 ? '>' : '<'} EMA50`)}${ck(c.h1, `H1 EMA20 ${sg > 0 ? '>' : '<'} EMA50`)}
+      <div class="ck">${C.D1_FILTER ? ck(c.d1, `D1 EMA20 ${sg > 0 ? '>' : '<'} EMA50`) : ''}${ck(c.h4, `H4 EMA20 ${sg > 0 ? '>' : '<'} EMA50`)}${ck(c.h1, `H1 EMA20 ${sg > 0 ? '>' : '<'} EMA50`)}
       ${ck(c.knife >= -C.KNIFE_ATR, `ไม่รับมีด (${c.knife >= 0 ? '+' : ''}${c.knife.toFixed(2)}×ATR H4 จาก EMA20 · ต้อง ≥ −${C.KNIFE_ATR})`)}${ck(c.ret < C.MAX_RETRACE, `ย่อจากคลื่น M15 ${pct(c.ret)} (< ${C.MAX_RETRACE * 100}%)`)}</div>`; };
   const tk = S.tb.filter(s => s.st === 'taken'), today = tbDay(now);
   const lossToday = tk.filter(s => s.o && s.o.exitT != null && s.o.exitT <= now && tbDay(s.o.exitT) === today && s.o.r < 0).length;
@@ -944,13 +946,13 @@ function renderTB() {
     ${opn.map(t => `<div class="checks mono">⏳ ${fmtT(t.bar_time)} ${t.side.toUpperCase()} ${(t.lot || 0.02).toFixed(2)} @ ${fmt(t.entry)} · SL ${fmt(t.status === 'TP1' ? t.entry : t.sl)} · TP2 ${fmt(t.tp2)} — ${tradeSt[t.status]}</div>`).join('')}
     <details class="note" style="margin-top:6px"><summary style="cursor:pointer;color:var(--accent)">BOS ล่าสุด (คิดจากแท่งย้อนหลัง)</summary><div class="hist mono">${recent || '—'}</div></details>
     <details class="note"><summary style="cursor:pointer;color:var(--accent)">กฎ + ผล backtest</summary>
-      1) H4 และ H1: EMA20 อยู่ฝั่งเดียวกับไม้ (Buy: EMA20 > EMA50 · Sell: EMA20 < EMA50)<br>
+      1) ${C.D1_FILTER ? 'D1, ' : ''}H4 และ H1: EMA20 อยู่ฝั่งเดียวกับไม้ (Buy: EMA20 > EMA50 · Sell: EMA20 < EMA50)<br>
       2) ไม่รับมีด: ราคาห่าง EMA20 H4 ฝั่งสวนทางไม่เกิน ${C.KNIFE_ATR}×ATR(H4)<br>
       3) ย่อตื้น: ราคาย่อจากคลื่น M15 ล่าสุด (${C.M15_N} แท่ง) ไม่ถึง ${C.MAX_RETRACE * 100}%<br>
       4) M5 ปิดทะลุ swing ล่าสุดด้วยแท่งตัวเต็ม (เนื้อ ≥ ${C.DISP_BODY * 100}% · ยาว ≥ ${C.DISP_ATR}×ATR M5) → เข้าราคาตลาด (เข้าได้ภายใน ${C.WINDOW_MIN} นาที)<br>
       5) SL ${C.SL_ATR15}×ATR(M15) · TP1 ${C.TP1_R}R ปิด 50% + เลื่อน SL มาที่จุดเข้า · TP2 ${C.TP2_R}R · ถือไม่เกิน 24 ชม. · lot ความเสี่ยงคงที่ $${C.RISK_USD}/ไม้ = $${C.RISK_USD} ÷ (SL × 100) ปัดลงทีละ ${C.LOT_STEP} · SL กว้างเกิน $${(C.RISK_USD / (C.MIN_LOT * 100)).toFixed(0)} (lot ต่ำกว่า ${C.MIN_LOT}) → ข้าม (ไม่ใช้บันได B)<br>
       6) เปิดซ้อนได้ · ฝั่งเดียวกันต้องห่างกัน ≥ ${C.GAP_MIN / 60} ชม. · แพ้ ${C.DAY_STOP} ไม้ในวัน (เวลาไทย) → หยุดวันนั้น<br>
-      <span style="color:var(--side)">Backtest โค้ดนี้ (backtest/tb_backtest.js, M5 2025-06→2026-10, ต้นทุน $0.30/0.01 lot, เสี่ยง $20/ไม้): 528 ไม้ (~35/เดือน) · win 54% · PF 1.30 · +$1,190 / DD $202 · ขาดทุนต่อไม้สูงสุด $21.5 · 2025 PF 1.15 / 2026 1.48 · เดือนบวก 10/17 (เดิม lot 0.02 คงที่: 687 ไม้ PF 1.18 · +$1,093 / DD $553 · ขาดทุนต่อไม้สูงสุด $100) —
+      <span style="color:var(--side)">Backtest โค้ดนี้ (backtest/tb_backtest.js, M5 2025-06→2026-10, ต้นทุน $0.30/0.01 lot, เสี่ยง $20/ไม้ + D1 ตรงฝั่ง): 388 ไม้ (~25/เดือน) · win 57% · PF 1.38 · +$1,024 / DD $268 · ขาดทุนต่อไม้สูงสุด $21.5 · 2025 PF 1.21 / 2026 1.61 · ช่วงทดสอบ ต.ค.–ธ.ค. 2026 (ไม่เคยเห็น) PF 1.20 vs ไม่กรอง D1 1.08 (เดิม lot 0.02 คงที่: 687 ไม้ PF 1.18 · +$1,093 / DD $553 · ขาดทุนต่อไม้สูงสุด $100) —
       ใช้จังหวะเข้าของผู้ใช้เอง + BOS ภายใน 30 นาที ได้ PF 1.70 (160 ไม้) · ค่าทั้งหมดเลือกจากการลองหลายแบบ → สมมติฐาน ใช้ lot ต่ำจนกว่า forward test เกิน 50 ไม้</span></details>`;
 }
 
