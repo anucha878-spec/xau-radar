@@ -238,8 +238,9 @@ const CFG = {
   // 📡 Trend-BOS (2026-12-11) — สรุปจากประวัติเทรดจริง MT5 (ไม้กำไร ≥ 1,500 จุด / ถือ 1–24 ชม.) + backtest/tb_backtest.js
   // H4 + H1 EMA20 อยู่ฝั่งเดียวกับไม้ · ไม่รับมีด · ย่อจากคลื่น M15 ล่าสุด < 38.2% · M5 ปิดทะลุ swing ด้วยแท่งตัวเต็ม (BOS) → เข้าตลาด
   // SL 1×ATR(M15) · TP1 1R ปิด 50% + บังทุน · TP2 4R · ถือไม่เกิน 24 ชม. · เปิดซ้อนได้ แต่ฝั่งเดียวกันห่าง ≥ 2 ชม. · แพ้ 2 ไม้ในวัน (ไทย) → หยุดวันนั้น
+  // lot ความเสี่ยงคงที่ (2026-12-12): lot = RISK_USD ÷ (ระยะ SL × 100) ปัดลงทีละ LOT_STEP · ต่ำกว่า MIN_LOT (SL กว้างเกิน RISK_USD ÷ 2) → ข้าม
   TB: { ON: true, SEC: 300, DISP_BODY: 0.6, DISP_ATR: 1.0, M15_N: 40, MAX_RETRACE: 0.382, KNIFE_ATR: 1.5,
-        SL_ATR15: 1, TP1_R: 1, TP2_R: 4, PARTIAL: 0.5, MAX_HOLD_BARS: 288, GAP_MIN: 120, DAY_STOP: 2, WINDOW_MIN: 30, LOT: 0.02,
+        SL_ATR15: 1, TP1_R: 1, TP2_R: 4, PARTIAL: 0.5, MAX_HOLD_BARS: 288, GAP_MIN: 120, DAY_STOP: 2, WINDOW_MIN: 30, RISK_USD: 20, LOT_STEP: 0.02, MIN_LOT: 0.02,
         NAME: '📡 Trend-BOS' },
 };
 
@@ -575,7 +576,9 @@ function tbOutcome(b, ei, tr) {
   const rc = (sg * b[end].c - E) / risk;
   return { status: 'TIME', r: half ? P * r1 + (1 - P) * rc : rc, exitT: b[end].t + C.SEC, exit: b[end].c };
 }
-// สแกนแท่ง M5 ที่ปิดแล้ว → BOS ทุกครั้ง (ผ่าน/ไม่ผ่านตัวกรอง) · st: taken / gap (ฝั่งเดียวกันไม่ถึง 2 ชม.) / stop (แพ้ครบวันนี้) / filter
+// lot จากเงินเสี่ยงคงที่: 0.01 lot ขยับ $1 ต่อราคา $1 → lot = RISK_USD ÷ (ระยะ SL × 100) ปัดลงทีละ LOT_STEP (คู่ เพื่อแบ่งปิด 50%)
+const tbLot = R => R > 0 ? +(Math.floor(CFG.TB.RISK_USD / (R * 100) / CFG.TB.LOT_STEP + 1e-9) * CFG.TB.LOT_STEP).toFixed(2) : 0;
+// สแกนแท่ง M5 ที่ปิดแล้ว → BOS ทุกครั้ง (ผ่าน/ไม่ผ่านตัวกรอง) · st: taken / gap (ฝั่งเดียวกันไม่ถึง 2 ชม.) / stop (แพ้ครบวันนี้) / risk (SL กว้างจน lot < MIN_LOT) / filter
 const tbDay = t => Math.floor((t + CFG.TZ) / 86400);
 function tbScan(m5, h1, h4, opt = {}) {
   const C = CFG.TB, X = opt.X || tbCtx(m5, h1, h4), A = X.A5, out = [], taken = [], lastT = {};
@@ -593,11 +596,12 @@ function tbScan(m5, h1, h4, opt = {}) {
       if (j < (opt.from || 0)) continue;
       const ts = x.t + C.SEC, chk = tbCheck(X, ts, x.c, sg); if (!chk) continue;
       const side = sg > 0 ? 'buy' : 'sell', d = C.SL_ATR15 * chk.atr15;
-      const s = { side, sg, i: j, t: x.t, ts, entry: x.c, swing: sw.p, chk, R: d, sl: x.c - sg * d, tp1: x.c + sg * C.TP1_R * d, tp2: x.c + sg * C.TP2_R * d, st: 'filter' };
+      const s = { side, sg, i: j, t: x.t, ts, entry: x.c, swing: sw.p, chk, R: d, sl: x.c - sg * d, tp1: x.c + sg * C.TP1_R * d, tp2: x.c + sg * C.TP2_R * d, lot: tbLot(d), st: 'filter' };
       if (chk.ok) {
         const losses = taken.filter(q => q.o.exitT != null && q.o.exitT <= ts && tbDay(q.o.exitT) === tbDay(ts) && q.o.r < 0).length;
         if (lastT[side] != null && ts - lastT[side] < C.GAP_MIN * 60) s.st = 'gap';
         else if (losses >= C.DAY_STOP) s.st = 'stop';
+        else if (s.lot < C.MIN_LOT) s.st = 'risk';
         else { s.st = 'taken'; s.o = tbOutcome(m5, j + 1, s); lastT[side] = ts; taken.push(s); }
       }
       out.push(s);
@@ -906,7 +910,7 @@ function renderSignals() {
 // 📡 Trend-BOS — สัญญาณที่ยังอยู่ในช่วงเข้าได้ (WINDOW_MIN นาทีหลังแท่ง BOS ปิด) · ใหม่ → เก่า
 const tbActive = () => { if (!S.tb) return []; const now = Math.floor(Date.now() / 1000);
   return S.tb.filter(s => s.st === 'taken' && now - s.ts <= CFG.TB.WINDOW_MIN * 60).reverse(); };
-const tbStTh = { taken: '📡 เข้า', gap: '⏭ ข้าม: ฝั่งเดียวกันไม่ถึง 2 ชม.', stop: '⛔ ข้าม: แพ้ครบ 2 ไม้วันนี้', filter: 'ไม่ผ่านตัวกรอง' };
+const tbStTh = { taken: '📡 เข้า', gap: '⏭ ข้าม: ฝั่งเดียวกันไม่ถึง 2 ชม.', stop: '⛔ ข้าม: แพ้ครบ 2 ไม้วันนี้', risk: '⏭ ข้าม: SL กว้างเกินเงินเสี่ยง', filter: 'ไม่ผ่านตัวกรอง' };
 function renderTB() {
   const el = $('tb'); if (!el) return;
   if (!CFG.TB.ON || !S.tb) { el.innerHTML = '<div class="empty">ปิดอยู่ (CFG.TB.ON)</div>'; return; }
@@ -922,7 +926,7 @@ function renderTB() {
   const lossToday = tk.filter(s => s.o && s.o.exitT != null && s.o.exitT <= now && tbDay(s.o.exitT) === today && s.o.r < 0).length;
   const gapTxt = ['buy', 'sell'].map(sd => { const l = tk.filter(s => s.side === sd).pop(), u = l && l.ts + C.GAP_MIN * 60; return u && u > now ? `${sideTh(sd)} รอถึง ${fmtT(u).slice(6)}` : null; }).filter(Boolean);
   const lv = s => `<div class="lvls mono"><span><b>เข้า ~</b>${fmt(s.entry)}</span><span><b>SL ($${s.R.toFixed(1)})</b>${fmt(s.sl)}</span><span><b>TP1 ${C.TP1_R}R (50%)</b>${fmt(s.tp1)}</span><span><b>TP2 ${C.TP2_R}R</b>${fmt(s.tp2)}</span></div>`;
-  const actHtml = act.map(s => `<div class="sig ${s.side}"><b>📡 ${sideTh(s.side).toUpperCase()} ราคาตลาด · ${C.LOT.toFixed(2)} lot</b> <span class="note">BOS ${fmtT(s.t)} · เข้าได้ถึง ${fmtT(s.ts + C.WINDOW_MIN * 60).slice(6)}</span>${lv(s)}
+  const actHtml = act.map(s => `<div class="sig ${s.side}"><b>📡 ${sideTh(s.side).toUpperCase()} ราคาตลาด · ${s.lot.toFixed(2)} lot</b> <span class="note">(เสี่ยง ~$${(s.lot * 100 * s.R).toFixed(0)})</span> <span class="note">BOS ${fmtT(s.t)} · เข้าได้ถึง ${fmtT(s.ts + C.WINDOW_MIN * 60).slice(6)}</span>${lv(s)}
       <div class="checks">ถ้าเข้าช้ากว่าแจ้ง: ใช้ระยะ SL $${s.R.toFixed(1)} จากราคาที่เข้าจริง · TP1 = ${C.TP1_R}×ระยะ SL (ปิดครึ่ง + เลื่อน SL มาที่จุดเข้า) · TP2 = ${C.TP2_R}×ระยะ SL</div></div>`).join('');
   const H = ((S.ladder && S.ladder.history) || []).filter(t => t.kind === 'tb'), cl = H.filter(t => t.pnl != null && !['open', 'TP1'].includes(t.status));
   const ftPnl = cl.reduce((a, t) => a + t.pnl, 0), opn = H.filter(t => t.status === 'open' || t.status === 'TP1');
@@ -931,16 +935,16 @@ function renderTB() {
     sideBox('buy') + sideBox('sell') +
     `<div class="checks" style="margin-top:6px">วันนี้แพ้ ${lossToday}/${C.DAY_STOP} ไม้${lossToday >= C.DAY_STOP ? ' — <b class="down">⛔ หยุดเทรดวันนี้</b>' : ''}${gapTxt.length ? ' · เว้นระยะ: ' + gapTxt.join(' · ') : ''}</div>
     <div class="checks">forward test: ปิดแล้ว ${cl.length} ไม้ · กำไร ${cl.filter(t => t.pnl > 0).length} ไม้ · รวม ${ftPnl >= 0 ? '+' : ''}$${ftPnl.toFixed(2)} · เปิดอยู่ ${opn.length} ไม้</div>
-    ${opn.map(t => `<div class="checks mono">⏳ ${fmtT(t.bar_time)} ${t.side.toUpperCase()} ${(t.lot || C.LOT).toFixed(2)} @ ${fmt(t.entry)} · SL ${fmt(t.status === 'TP1' ? t.entry : t.sl)} · TP2 ${fmt(t.tp2)} — ${tradeSt[t.status]}</div>`).join('')}
+    ${opn.map(t => `<div class="checks mono">⏳ ${fmtT(t.bar_time)} ${t.side.toUpperCase()} ${(t.lot || 0.02).toFixed(2)} @ ${fmt(t.entry)} · SL ${fmt(t.status === 'TP1' ? t.entry : t.sl)} · TP2 ${fmt(t.tp2)} — ${tradeSt[t.status]}</div>`).join('')}
     <details class="note" style="margin-top:6px"><summary style="cursor:pointer;color:var(--accent)">BOS ล่าสุด (คิดจากแท่งย้อนหลัง)</summary><div class="hist mono">${recent || '—'}</div></details>
     <details class="note"><summary style="cursor:pointer;color:var(--accent)">กฎ + ผล backtest</summary>
       1) H4 และ H1: EMA20 อยู่ฝั่งเดียวกับไม้ (Buy: EMA20 > EMA50 · Sell: EMA20 < EMA50)<br>
       2) ไม่รับมีด: ราคาห่าง EMA20 H4 ฝั่งสวนทางไม่เกิน ${C.KNIFE_ATR}×ATR(H4)<br>
       3) ย่อตื้น: ราคาย่อจากคลื่น M15 ล่าสุด (${C.M15_N} แท่ง) ไม่ถึง ${C.MAX_RETRACE * 100}%<br>
       4) M5 ปิดทะลุ swing ล่าสุดด้วยแท่งตัวเต็ม (เนื้อ ≥ ${C.DISP_BODY * 100}% · ยาว ≥ ${C.DISP_ATR}×ATR M5) → เข้าราคาตลาด (เข้าได้ภายใน ${C.WINDOW_MIN} นาที)<br>
-      5) SL ${C.SL_ATR15}×ATR(M15) · TP1 ${C.TP1_R}R ปิด 50% + เลื่อน SL มาที่จุดเข้า · TP2 ${C.TP2_R}R · ถือไม่เกิน 24 ชม. · lot ${C.LOT.toFixed(2)} คงที่ (ไม่ใช้บันได B)<br>
+      5) SL ${C.SL_ATR15}×ATR(M15) · TP1 ${C.TP1_R}R ปิด 50% + เลื่อน SL มาที่จุดเข้า · TP2 ${C.TP2_R}R · ถือไม่เกิน 24 ชม. · lot ความเสี่ยงคงที่ $${C.RISK_USD}/ไม้ = $${C.RISK_USD} ÷ (SL × 100) ปัดลงทีละ ${C.LOT_STEP} · SL กว้างเกิน $${(C.RISK_USD / (C.MIN_LOT * 100)).toFixed(0)} (lot ต่ำกว่า ${C.MIN_LOT}) → ข้าม (ไม่ใช้บันได B)<br>
       6) เปิดซ้อนได้ · ฝั่งเดียวกันต้องห่างกัน ≥ ${C.GAP_MIN / 60} ชม. · แพ้ ${C.DAY_STOP} ไม้ในวัน (เวลาไทย) → หยุดวันนั้น<br>
-      <span style="color:var(--side)">Backtest โค้ดนี้ (backtest/tb_backtest.js, M5 2025-06→2026-10, ต้นทุน $0.30/0.01 lot): 687 ไม้ (~45/เดือน) · win 52% · PF 1.26 · +$1,501 / DD $529 ที่ 0.02 lot · Buy 1.22 · Sell 1.30 · ไม่นับ มี.ค. 2026 PF 1.17 · เดือนบวก 10/17 —
+      <span style="color:var(--side)">Backtest โค้ดนี้ (backtest/tb_backtest.js, M5 2025-06→2026-10, ต้นทุน $0.30/0.01 lot, เสี่ยง $20/ไม้): 528 ไม้ (~35/เดือน) · win 54% · PF 1.30 · +$1,190 / DD $202 · ขาดทุนต่อไม้สูงสุด $21.5 · 2025 PF 1.15 / 2026 1.48 · เดือนบวก 10/17 (เดิม lot 0.02 คงที่: 687 ไม้ PF 1.18 · +$1,093 / DD $553 · ขาดทุนต่อไม้สูงสุด $100) —
       ใช้จังหวะเข้าของผู้ใช้เอง + BOS ภายใน 30 นาที ได้ PF 1.70 (160 ไม้) · ค่าทั้งหมดเลือกจากการลองหลายแบบ → สมมติฐาน ใช้ lot ต่ำจนกว่า forward test เกิน 50 ไม้</span></details>`;
 }
 
@@ -980,7 +984,7 @@ const xRec = x => ({ ...fillRec(x), key: X.TAG + x.side + x.t0, mode: X.TAG, lot
 // 📡 Trend-BOS: สัญญาณที่เกิดในแท่ง M5 ที่เพิ่งปิด → บันทึก (mode 'tb' = lot คงที่ ไม่ใช้/ไม่กระทบบันได B)
 const tbRecs = () => !CFG.TB.ON || !S.tb ? [] : S.tb.filter(s => s.st === 'taken' && s.i === S.bars.M5.length - 2).map(s => ({
   key: 'tb' + s.side + s.t, kind: 'tb', mode: 'tb', tf: 'M5', tf_sec: CFG.TB.SEC, side: s.side, bar_time: s.t, entry: +s.entry.toFixed(3), sl: +s.sl.toFixed(3),
-  tp1: +s.tp1.toFixed(3), tp2: +s.tp2.toFixed(3), R: +s.R.toFixed(2), lot: CFG.TB.LOT, level: 0,
+  tp1: +s.tp1.toFixed(3), tp2: +s.tp2.toFixed(3), R: +s.R.toFixed(2), lot: s.lot, level: 0,
   why: `${CFG.TB.NAME} · BOS ${fmt(s.swing)} · ย่อ M15 ${(100 * s.chk.ret).toFixed(0)}% · ห่าง EMA20 H4 ${s.chk.knife.toFixed(1)}×ATR` }));
 const allFillRecs = () => [...newFills().map(fillRec), ...xFills().map(xRec), ...tbRecs()];
 const fillMsg = (r, lot) => r.kind === 'tb'
@@ -1252,7 +1256,7 @@ function renderNow() {
     const s = tba[0]; cls = s.side;
     big = `📡 <span class="${s.side === 'buy' ? 'up' : 'down'}">${s.side.toUpperCase()} ราคาตลาด</span>`;
     body = tba.map(s => `<div class="lvls mono"><span><b>เข้า ~</b>${fmt(s.entry)}</span><span><b>SL</b>${fmt(s.sl)}</span><span><b>TP1 50%</b>${fmt(s.tp1)}</span><span><b>TP2</b>${fmt(s.tp2)}</span></div>`
-      + `<div class="sub">${CFG.TB.NAME} · ${CFG.TB.LOT.toFixed(2)} lot · SL $${s.R.toFixed(1)} · TP1 ปิดครึ่ง + บังทุน · เข้าได้ถึง ${fmtT(s.ts + CFG.TB.WINDOW_MIN * 60).slice(6)}</div>`).join('');
+      + `<div class="sub">${CFG.TB.NAME} · ${s.lot.toFixed(2)} lot · SL $${s.R.toFixed(1)} · TP1 ปิดครึ่ง + บังทุน · เข้าได้ถึง ${fmtT(s.ts + CFG.TB.WINDOW_MIN * 60).slice(6)}</div>`).join('');
     if (arm.length) body += arm.map(s => `<div class="row"><span>📌 SMC ${s.side.toUpperCase()} Limit</span><span class="mono">${fmt(s.entry)} · SL ${fmt(s.sl)}</span></div>`).join('');
   } else if (arm.length) {
     const s = arm[0]; cls = s.side;
