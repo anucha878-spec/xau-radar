@@ -211,7 +211,8 @@ const CFG = {
     SL_USD: 3,               // SL คงที่ Entry ± $3 (2026-11-24, backtest/summary-article-2026-11-24.md · เดิม OB ± $2)
     SL_BUF: 2.0,             // (ไม่ใช้แล้ว) SL พ้นกล่อง OB $2.0
     // เงื่อนไขที่ใช้ตัดสินตั้ง Limit (2026-11-24) · ตัวอื่นยังคำนวณไว้ (allBlocks) แต่ไม่ใช้: risk rr eq v mit obst sess
-    FILTERS: ['bias', 'h4', 'fvg', 'poi', 'news', 'sess'],   // + sess (งด 00–02 / 04–06) 2026-11-25
+    FILTERS: ['bias', 'h4', 'fvg', 'poi', 'news', 'sess', 'imb', 'tap'],   // + sess (งด 00–02 / 04–06) 2026-11-25 · + imb / tap (Imbalance) 2026-12-12
+    MIN_FVG_LEG: 2,          // imb: คลื่นที่ทำ BOS (Low→High) ต้องทิ้ง FVG ทางฝั่งไม้ ≥ 2 ช่อง · tap: FVG ต้องยังไม่ถูกแตะก่อนถึงจุดเข้า (2026-12-12)
     MAX_RISK: 5,             // ระยะ Entry→SL เกิน $5 → ข้าม
     MIN_RR: 1.5,             // R:R ถึง TP1 ต่ำกว่า 1.5 → ข้าม
     PARTIAL: 0.5,            // ปิดที่ TP1 50% แล้วเลื่อน SL บังทุน
@@ -231,8 +232,8 @@ const CFG = {
   // 🧪 โหมดทดลอง (2026-11-19, backtest/summary-m5-entry-sltp-2026-11-19.md): Sell ที่โครงสร้าง (FVG + Fibo ทับ OB) และ Bias ผ่าน
   // ไม่ใช้ตัวกรองอื่น · Limit จุดเดียวกับระบบหลัก · SL คงที่ $3 · TP1 Fibo 0 ปิด 50% + บังทุน · TP2 เดิม · lot คงที่ (ไม่ใช้บันได)
   // Kelly Criterion f* = W − (1 − W) / R (2026-11-24) · W = win rate · R = กำไรเฉลี่ย ÷ ขาดทุนเฉลี่ย (หน่วย R)
-  // ค่า backtest จากโค้ดแอป M5 2025-06→2026-10 (backtest/smc_backtest.js m5-sl3-skip0002-0406) · M15 2022–26 ได้ PF 0.95 (m15-sl3) · ใช้ค่า forward test แทนเมื่อปิดครบ MIN_FT ไม้
-  KELLY: { BT: { all: { n: 406, W: 0.296, R: 3.57 }, buy: { n: 234, W: 0.312, R: 2.96 }, sell: { n: 172, W: 0.273, R: 4.52 } },
+  // ค่า backtest จากโค้ดแอป M5 2025-06→2026-10 (backtest/smc_backtest.js m5-imb-tap, 2026-12-12 · เดิม m5-sl3-skip0002-0406 n 406 W 0.296 R 3.57) · ใช้ค่า forward test แทนเมื่อปิดครบ MIN_FT ไม้
+  KELLY: { BT: { all: { n: 132, W: 0.295, R: 5.41 }, buy: { n: 72, W: 0.347, R: 4.24 }, sell: { n: 60, W: 0.233, R: 7.51 } },
            MIN_FT: 30, FRACS: [0.25, 0.5, 1], LOT_STEP: 0.02, MIN_LOT: 0.02, BAL_DEFAULT: 1000 },
   EXP: { ON: false, SIDE: 'sell', SL_USD: 3, LOT: 0.02, NEED: ['fvg', 'poi', 'bias', 'h4'], TAG: 'x3', NAME: '🧪 ทดลอง Sell SL $3' },
   // 📡 Trend-BOS (2026-12-11) — สรุปจากประวัติเทรดจริง MT5 (ไม้กำไร ≥ 1,500 จุด / ถือ 1–24 ชม.) + backtest/tb_backtest.js
@@ -482,6 +483,9 @@ function smcScan(bReal, side, ctx) {
     if (s.risk > C.MAX_RISK) add('risk', `SL กว้าง $${s.risk.toFixed(1)} > $${C.MAX_RISK}`);
     if (s.rr1 < C.MIN_RR) add('rr', `R:R ถึง TP1 = ${s.rr1.toFixed(2)} < ${C.MIN_RR}`);
     if (s.bounced) add('mit', 'โซนถูกใช้แล้ว (แตะ FVG แล้วเด้ง ไม่ทำ High ใหม่)');
+    let nImb = 0; for (let j = s.Li + 1; j < s.Hi; j++) if (b[j - 1].h < b[j + 1].l) nImb++;          // Imbalance (FVG) ในคลื่น Low→High
+    s.nImb = nImb; if (nImb < C.MIN_FVG_LEG) add('imb', `Imbalance ในคลื่น ${nImb} ช่อง < ${C.MIN_FVG_LEG}`);
+    if (s.tap != null) add('tap', 'FVG ถูกแตะแล้วก่อนถึงจุดเข้า (Imbalance ถูกเติมบางส่วน)');
     let v = 0; for (let j = Math.max(s.Hi + 1, i - C.VSHAPE_N + 1); j <= i; j++) if (dispDn(b[j], A[j - 1])) v++;
     if (v >= C.VSHAPE_MIN) add('v', `ย่อลงแรงแบบ V (แท่งตัวเต็มสวนทาง ${v} แท่ง)`);
     const tol = C.EQ_TOL_ATR * A[i], pl = [];
@@ -731,7 +735,7 @@ function drawObBoxes() {
 // เงื่อนไขของ setup ตามลำดับในกฎ (รหัสตรงกับ evalBlocks)
 const CHECKS = [['bias', 'Bias H1 ตรงฝั่ง'], ['h4', 'H4 ไม่สวนชัด'], ['fvg', 'มี FVG เหนือ/ใต้ OB'], ['poi', 'Fibo 61.8–' + +(CFG.SMC.FIB_B * 100).toFixed(1) + ' ทับ OB'],
   ['risk', 'SL ≤ $' + CFG.SMC.MAX_RISK], ['rr', 'R:R ถึง TP1 ≥ ' + CFG.SMC.MIN_RR], ['eq', 'ไม่มี EQL/EQH หน้าโซน'], ['v', 'ไม่ย่อแรงแบบ V'],
-  ['mit', 'โซนยังไม่ถูกใช้'], ['obst', 'ไม่ติดโซนใหญ่ H1/H4'], ['sess', 'นอกช่วงเวลาห้าม'], ['news', 'ไม่ใกล้ข่าวแดง']].filter(([c]) => CFG.SMC.FILTERS.includes(c));
+  ['mit', 'โซนยังไม่ถูกใช้'], ['imb', 'Imbalance ในคลื่น ≥ ' + CFG.SMC.MIN_FVG_LEG + ' ช่อง'], ['tap', 'FVG ยังไม่ถูกแตะ'], ['obst', 'ไม่ติดโซนใหญ่ H1/H4'], ['sess', 'นอกช่วงเวลาห้าม'], ['news', 'ไม่ใกล้ข่าวแดง']].filter(([c]) => CFG.SMC.FILTERS.includes(c));
 const sideTh = sd => sd === 'buy' ? 'Buy' : 'Sell';
 const stTh = { filled: '✅ ชน Limit — เข้าแล้ว', skipped: '⛔ ถึงโซนแต่ข้าม', expired: '⌛ หมดอายุ 24 ชม.', replaced: '↻ มี BOS ใหม่แทน' };
 const activeSetups = () => ['buy', 'sell'].map(sd => S.smc[sd].filter(s => s.st === 'wait').pop()).filter(Boolean);
