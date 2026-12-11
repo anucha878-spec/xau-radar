@@ -241,6 +241,7 @@ const CFG = {
   // lot ความเสี่ยงคงที่ (2026-12-12): lot = RISK_USD ÷ (ระยะ SL × 100) ปัดลงทีละ LOT_STEP · ต่ำกว่า MIN_LOT (SL กว้างเกิน RISK_USD ÷ 2) → ข้าม
   TB: { ON: true, SEC: 300, DISP_BODY: 0.6, DISP_ATR: 1.0, M15_N: 40, MAX_RETRACE: 0.382, KNIFE_ATR: 1.5,
         SL_ATR15: 1, TP1_R: 1, TP2_R: 4, PARTIAL: 0.5, MAX_HOLD_BARS: 288, GAP_MIN: 120, DAY_STOP: 2, WINDOW_MIN: 30, RISK_USD: 20, LOT_STEP: 0.02, MIN_LOT: 0.02,
+        READY_ALERT: true, READY_REPEAT_MIN: 60,   // แจ้งล่วงหน้าเมื่อตัวกรองครบ (รอ M5 BOS) · ฝั่งเดิมไม่แจ้งซ้ำภายใน 60 นาที
         NAME: '📡 Trend-BOS' },
 };
 
@@ -949,7 +950,29 @@ function renderTB() {
 }
 
 // แจ้งเตือน Pending: ตั้ง / ย้าย / ยกเลิก Limit (จำใน localStorage กันแจ้งซ้ำข้าม reload)
+// 📡 Trend-BOS แจ้งล่วงหน้า: ฝั่งที่ตัวกรองครบ ณ ราคาปัจจุบัน (S.tbNow) → "พร้อม — รอ M5 BOS"
+// แจ้งตอนเปลี่ยนจากไม่พร้อม → พร้อม · ฝั่งเดิมไม่แจ้งซ้ำภายใน READY_REPEAT_MIN (กันสลับไปมา) · ไม่แจ้งถ้าแพ้ครบวันนี้ / SL กว้างจนจะข้าม / ตลาดปิด (แท่ง M5 ล่าสุดเก่ากว่า 15 นาที)
+function tbReadyAlerts() {
+  const C = CFG.TB; if (!C.ON || !C.READY_ALERT || !S.tbNow || !S.tb || !S.bars) return;
+  let memo = {}; try { memo = JSON.parse(localStorage.getItem('tbReady') || '{}'); } catch (e) { }
+  const now = Math.floor(Date.now() / 1000), today = tbDay(now), live = now - S.bars.M5[S.bars.M5.length - 1].t < 900;
+  const tk = S.tb.filter(s => s.st === 'taken');
+  const lossToday = tk.filter(s => s.o && s.o.exitT != null && s.o.exitT <= now && tbDay(s.o.exitT) === today && s.o.r < 0).length;
+  for (const sd of ['buy', 'sell']) {
+    const c = S.tbNow[sd], m = memo[sd] || {}, sl = c ? C.SL_ATR15 * c.atr15 : 0, lot = tbLot(sl);
+    const ok = live && !!(c && c.ok) && lossToday < C.DAY_STOP && lot >= C.MIN_LOT;
+    if (ok && !m.on) {
+      if (now - (m.t || 0) >= C.READY_REPEAT_MIN * 60) {
+        const l = tk.filter(s => s.side === sd).pop(), gapU = l ? l.ts + C.GAP_MIN * 60 : 0;
+        notifyMsg(`⏳ ${C.NAME}: ${sd === 'buy' ? '🟢 Buy' : '🔴 Sell'} พร้อม — รอ M5 ปิดทะลุ swing ด้วยแท่งตัวเต็ม · ย่อ M15 ${(100 * c.ret).toFixed(0)}% · SL ~$${sl.toFixed(1)} → ${lot.toFixed(2)} lot${gapU > now ? ' · เว้นระยะถึง ' + fmtT(gapU).slice(6) : ''}`, 'tbr' + sd);
+        memo[sd] = { on: true, t: now };
+      } else memo[sd] = { on: true, t: m.t };
+    } else if (!ok && m.on) memo[sd] = { on: false, t: m.t };
+  }
+  try { localStorage.setItem('tbReady', JSON.stringify(memo)); } catch (e) { }
+}
 function pendingAlerts() {
+  tbReadyAlerts();
   let memo = {}; try { memo = JSON.parse(localStorage.getItem('pendAlerts') || '{}'); } catch (e) { }
   const all = ['buy', 'sell'].flatMap(sd => S.smc[sd]), keys = new Set();
   const modes = [{ pre: '', name: '', act: activeSetups(), armed: s => s.armed, sl: s => s.sl, filled: s => s.st === 'filled', why: s => s.blocks.map(b => b.text).join(' · ') }];
@@ -1153,7 +1176,7 @@ const notifyMsg = (msg, tag) => notify(msg, tag);
 async function notify(msg, tag) {
   beep(); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { }
   if (!(S.notify && 'Notification' in window && Notification.permission === 'granted')) return;
-  try { const reg = await navigator.serviceWorker.ready; await reg.showNotification('XAU SMC Radar', { body: msg, tag, icon: 'icon-192.png', badge: 'icon-192.png' }); }
+  try { const reg = await navigator.serviceWorker.ready; await reg.showNotification('XAU SMC Radar', { body: msg, tag, renotify: true, vibrate: [200, 100, 200], icon: 'icon-192.png', badge: 'icon-192.png' }); }
   catch (e) { try { new Notification('XAU SMC Radar', { body: msg }); } catch (e2) { } }
 }
 function renderLadder() {
