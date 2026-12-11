@@ -235,6 +235,7 @@ const CFG = {
   // ค่า backtest จากโค้ดแอป M5 2025-06→2026-10 (backtest/smc_backtest.js m5-imb-tap, 2026-12-12 · เดิม m5-sl3-skip0002-0406 n 406 W 0.296 R 3.57) · ใช้ค่า forward test แทนเมื่อปิดครบ MIN_FT ไม้
   KELLY: { BT: { all: { n: 132, W: 0.295, R: 5.41 }, buy: { n: 72, W: 0.347, R: 4.24 }, sell: { n: 60, W: 0.233, R: 7.51 } },
            MIN_FT: 30, FRACS: [0.25, 0.5, 1], LOT_STEP: 0.02, MIN_LOT: 0.02, BAL_DEFAULT: 1000 },
+  SHOW_LADDER_KELLY: false,   // กล่อง 📶 บันได B + 🎯 Kelly ซ่อน 2026-12-12 (ผู้ใช้ขอ) · บันได B ยังใช้เลือก lot ในแจ้งเตือน/บันทึกไม้ · true = แสดงกลับ
   EXP: { ON: false, SIDE: 'sell', SL_USD: 3, LOT: 0.02, NEED: ['fvg', 'poi', 'bias', 'h4'], TAG: 'x3', NAME: '🧪 ทดลอง Sell SL $3' },
   // 📡 Trend-BOS (2026-12-11) — สรุปจากประวัติเทรดจริง MT5 (ไม้กำไร ≥ 1,500 จุด / ถือ 1–24 ชม.) + backtest/tb_backtest.js
   // H4 + H1 EMA20 อยู่ฝั่งเดียวกับไม้ · ไม่รับมีด · ย่อจากคลื่น M15 ล่าสุด < 38.2% · M5 ปิดทะลุ swing ด้วยแท่งตัวเต็ม (BOS) → เข้าตลาด
@@ -1185,6 +1186,7 @@ async function notify(msg, tag) {
 }
 function renderLadder() {
   const L = S.ladder, el = $('ladder'); if (!L || !el) return;
+  if (!CFG.SHOW_LADDER_KELLY) { el.innerHTML = ''; syncSysBtn(); renderSignals(); return; }
   el.innerHTML = cblk('ladder', '', 'border-color:var(--gold)',
     `📶 <b>บันได B — lot ไม้ถัดไป: <span class="mono" style="color:var(--gold);font-size:16px">${L.lot.toFixed(2)}</span></b> (ขั้น ${L.level})
      <span class="sum mono">FT ${L.closed} ไม้ ${L.pnl_total >= 0 ? '+' : ''}$${L.pnl_total.toFixed(2)}</span>`,
